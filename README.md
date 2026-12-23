@@ -16,9 +16,11 @@ GoTV Offline dùng InputMethodKit và không cần quyền Accessibility. Từ �
 
 ## Cài đặt
 
-### Nếu bạn đã có bộ cài Universal
+### Tải bộ cài Universal
 
-Mở tệp DMG và chạy `GoTV Offline.pkg`. Gói này dành cho Apple Silicon và Intel, yêu cầu macOS 11 trở lên và quyền quản trị. Sau đó bật nguồn nhập theo hướng dẫn bên dưới. Bộ cài nội bộ chưa được Apple notarize. Nếu macOS yêu cầu xác nhận, xem [hướng dẫn của Apple về mở phần mềm trên Mac](https://support.apple.com/vi-vn/102445).
+**[Tải macTV Universal (.dmg)](https://github.com/duongnguyensv/mactv/releases/latest/download/macTV-Universal.dmg)** · [GitHub Releases](https://github.com/duongnguyensv/mactv/releases)
+
+Mở tệp DMG vừa tải và chạy `GoTV Offline.pkg`. Gói này dành cho Apple Silicon và Intel, yêu cầu macOS 11 trở lên và quyền quản trị. Sau đó bật nguồn nhập theo hướng dẫn bên dưới. Bộ cài nội bộ chưa được Apple notarize. Nếu macOS yêu cầu xác nhận, xem [hướng dẫn của Apple về mở phần mềm trên Mac](https://support.apple.com/vi-vn/102445).
 
 ### Tự build từ mã nguồn
 
