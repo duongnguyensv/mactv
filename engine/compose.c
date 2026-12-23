@@ -206,7 +206,11 @@ gboolean gtv_apply_key(GArray *buf, gunichar key, GtvMode mode, gboolean modern)
         if (shape(buf, rule, key, modern)) return TRUE;
         /* If shape found no existing vowel to modify, and this key has a shortcut expansion (e.g. 'w' -> 'ư'
          * at the start of a syllable or after a consonant onset), apply the expansion. */
-        if (rule->expansion && nucleus_start(buf) < 0) {
+        /* Before Telex w, gi is an onset. Keep i as the vowel for tone keys (gif -> gì). */
+        gboolean gi_onset = buf->len == 2 &&
+            to_lower_g(g_array_index(buf, gunichar, 0)) == 'g' &&
+            to_lower_g(g_array_index(buf, gunichar, 1)) == 'i';
+        if (rule->expansion && (gi_onset || nucleus_start(buf) < 0)) {
             return shortcut_apply(buf, rule->expansion, key);
         }
         return FALSE;

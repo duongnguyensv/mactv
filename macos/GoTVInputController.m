@@ -2,8 +2,8 @@
 #import "SetupWindowController.h"
 #include "engine.h"
 #include "internal.h"
+#import "WordRestore.h"
 
-extern void GoTVCheckForUpdates(BOOL manual);
 
 #ifndef NSOnState
 #define NSOnState 1
@@ -14,37 +14,13 @@ extern void GoTVCheckForUpdates(BOOL manual);
 #define NSControlStateValueOn 1
 #define NSControlStateValueOff 0
 #endif
-
-#ifndef NSUnderlineStyleNone
-#define NSUnderlineStyleNone 0x00
-#endif
-
-#ifndef kIMKSingleRowSteppingCandidatePanel
-#define kIMKSingleRowSteppingCandidatePanel 1
-#endif
-
-#ifndef kIMKLocateCandidatesBelowHint
-#define kIMKLocateCandidatesBelowHint 1
-#endif
-
 @interface GoTVInputController ()
 {
     GtvEngine *engine;
-    BOOL composing;
-    BOOL suggestEnabled;
-    IMKCandidates *candidates;
-    NSMutableArray *currentCandidates;
-    BOOL candidateWasBad;
-    NSString *candidateTyped;
-    GHashTable *learnedWords;
-    GHashTable *learnedFixes;
+    NSUInteger endOfWord;
+    TelexToken token;
 }
-- (void)showBuffer:(id)sender;
-- (void)commitBuffer:(id)sender;
-- (void)clearComposition:(id)sender;
-- (void)updateCandidatesForBuffer:(const gchar *)buf client:(id)sender;
-- (void)acceptCandidate:(NSString *)cand client:(id)sender;
-- (void)ensureLearned;
+- (void)resetWord;
 @end
 
 @implementation GoTVInputController
@@ -59,26 +35,7 @@ extern void GoTVCheckForUpdates(BOOL manual);
         gtv_config_load(&config, config_dir);
         g_free(config_dir);
         engine = gtv_engine_new(&config);
-        suggestEnabled = config.suggest_enabled;
         gtv_config_clear(&config);
-        composing = NO;
-
-        currentCandidates = [[NSMutableArray alloc] init];
-        candidateWasBad = NO;
-        candidateTyped = nil;
-        learnedWords = NULL;
-        learnedFixes = NULL;
-
-        @try {
-            candidates = [[IMKCandidates alloc] initWithServer:(IMKServer *)server
-                                                     panelType:kIMKSingleRowSteppingCandidatePanel];
-            if (candidates && [candidates respondsToSelector:@selector(setDismissesOnFocusChange:)]) {
-                [candidates setDismissesOnFocusChange:YES];
-            }
-        } @catch (NSException *e) {
-            candidates = nil;
-        }
-
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(configDidChange:)
                                                      name:@"GoTVConfigDidChange"
@@ -90,26 +47,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
 - (void)dealloc
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
-    if (candidates) {
-        [candidates release];
-        candidates = nil;
-    }
-    if (currentCandidates) {
-        [currentCandidates release];
-        currentCandidates = nil;
-    }
-    if (candidateTyped) {
-        [candidateTyped release];
-        candidateTyped = nil;
-    }
-    if (learnedWords) {
-        g_hash_table_destroy(learnedWords);
-        learnedWords = NULL;
-    }
-    if (learnedFixes) {
-        g_hash_table_destroy(learnedFixes);
-        learnedFixes = NULL;
-    }
     if (engine) {
         gtv_engine_free(engine);
         engine = NULL;
@@ -128,7 +65,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
         engine->mode = config.mode;
         engine->modern = config.modern;
         engine->spellcheck = config.spellcheck;
-        suggestEnabled = config.suggest_enabled;
         gtv_config_clear(&config);
     }
 }
@@ -144,425 +80,137 @@ extern void GoTVCheckForUpdates(BOOL manual);
         engine->mode = config.mode;
         engine->modern = config.modern;
         engine->spellcheck = config.spellcheck;
-        suggestEnabled = config.suggest_enabled;
         gtv_config_clear(&config);
-        gtv_engine_reset(engine);
+        [self resetWord];
     }
-    composing = NO;
-    if (candidates && [candidates isVisible]) {
-        [candidates hide];
-    }
-    [currentCandidates removeAllObjects];
     [super activateServer:sender];
 }
 
 - (void)deactivateServer:(id)sender
 {
-    if (composing) {
-        [self commitBuffer:sender];
-    }
-    if (candidates && [candidates isVisible]) {
-        [candidates hide];
-    }
-    [currentCandidates removeAllObjects];
+    [self resetWord];
     [super deactivateServer:sender];
 }
 
-- (NSString *)utf8String:(const gchar *)text
-{
-    if (!text || !*text) return nil;
-    return [[[NSString alloc] initWithBytes:text
-                                     length:strlen(text)
-                                   encoding:NSUTF8StringEncoding] autorelease];
-}
-
-- (void)ensureLearned {
-    if (!learnedWords) {
-        learnedWords = gtv_words_table_new();
-        gchar *p = gtv_learned_path("learned-words.txt");
-        gtv_words_load(learnedWords, p);
-        g_free(p);
-    }
-    if (!learnedFixes) {
-        learnedFixes = gtv_fixes_table_new();
-        gchar *p = gtv_learned_path("learned-corrections.txt");
-        gtv_fixes_load(learnedFixes, p);
-        g_free(p);
-    }
-}
-
-- (void)addUniqueCandidate:(GPtrArray *)dst cand:(const gchar *)cand {
-    if (!dst || !cand || !*cand) return;
-    for (guint i = 0; i < dst->len; i++) {
-        if (!strcmp((const gchar *)dst->pdata[i], cand)) return;
-    }
-    g_ptr_array_add(dst, g_strdup(cand));
-}
-
-- (void)updateCandidatesForBuffer:(const gchar *)buf client:(id)sender {
-    (void)sender;
-    if (!buf || !*buf || !engine) {
-        if (candidates && [candidates isVisible]) {
-            [candidates hide];
-        }
-        [currentCandidates removeAllObjects];
-        candidateWasBad = NO;
-        if (candidateTyped) {
-            [candidateTyped release];
-            candidateTyped = nil;
-        }
-        return;
-    }
-
-    [currentCandidates removeAllObjects];
-    candidateWasBad = NO;
-    if (candidateTyped) {
-        [candidateTyped release];
-        candidateTyped = nil;
-    }
-    candidateTyped = [[NSString alloc] initWithUTF8String:buf];
-
-    gunichar first = g_utf8_get_char(buf);
-    glong len = g_utf8_strlen(buf, -1);
-    if ((first == ':' || first == ';' || first == '<' || first == '(') && len >= 2) {
-        GPtrArray *sugs = get_emoji_suggestions(buf);
-        if (sugs && sugs->len > 0) {
-            for (guint i = 0; i < sugs->len && i < 5; i++) {
-                const gchar *s = (const gchar *)sugs->pdata[i];
-                if (s && *s) {
-                    NSString *ns = [self utf8String:s];
-                    if (ns && ![currentCandidates containsObject:ns]) {
-                        [currentCandidates addObject:ns];
-                    }
-                }
-            }
-        }
-        if (sugs) g_ptr_array_unref(sugs);
-    } else {
-        gchar *config_dir = gtv_user_path(g_get_user_config_dir(), NULL);
-        GtvConfig cfg;
-        memset(&cfg, 0, sizeof(cfg));
-        gtv_config_load(&cfg, config_dir);
-        g_free(config_dir);
-
-        gboolean enabled = cfg.suggest_enabled;
-        if (enabled) {
-            [self ensureLearned];
-            GPtrArray *out = g_ptr_array_new_with_free_func(g_free);
-
-            NSString *bundleId = nil;
-            id targetClient = sender ? sender : [self client];
-            if (targetClient && [targetClient respondsToSelector:@selector(bundleIdentifier)]) {
-                bundleId = [targetClient bundleIdentifier];
-            }
-            if (!bundleId || [bundleId length] == 0) {
-                bundleId = [[[NSWorkspace sharedWorkspace] frontmostApplication] bundleIdentifier];
-            }
-            const gchar *appId = (bundleId && [bundleId length] > 0) ? [bundleId UTF8String] : NULL;
-            GPtrArray *comp_sugs = gtv_suggest_combined_for_app(&cfg, appId, "", buf, FALSE);
-            if (comp_sugs && comp_sugs->len > 0) {
-                for (guint i = 0; i < comp_sugs->len && out->len < 5; i++) {
-                    const gchar *cand = (const gchar *)comp_sugs->pdata[i];
-                    if (cand && *cand) [self addUniqueCandidate:out cand:cand];
-                }
-            }
-            if (comp_sugs) g_ptr_array_unref(comp_sugs);
-
-            if (out->len == 0) {
-                gtv_learned_completions(learnedWords, buf, out, 5);
-            }
-
-            candidateWasBad = FALSE;
-            for (guint i = 0; i < out->len && i < 5; i++) {
-                const gchar *s = (const gchar *)out->pdata[i];
-                if (s && *s) {
-                    NSString *ns = [self utf8String:s];
-                    if (ns && ![currentCandidates containsObject:ns]) {
-                        [currentCandidates addObject:ns];
-                    }
-                }
-            }
-            g_ptr_array_unref(out);
-        }
-        gtv_config_clear(&cfg);
-    }
-
-    if ([currentCandidates count] > 0 && candidates) {
-        @try {
-            [candidates updateCandidates];
-            [candidates show:kIMKLocateCandidatesBelowHint];
-        } @catch (NSException *e) {
-            (void)e;
-        }
-    } else if (candidates && [candidates isVisible]) {
-        [candidates hide];
-    }
-}
-
-- (NSArray *)candidates:(id)sender {
-    (void)sender;
-    return currentCandidates;
-}
-
-- (void)candidateSelected:(NSAttributedString *)candidateString {
-    if (!candidateString) return;
-    NSString *text = [candidateString string];
-    [self acceptCandidate:text client:[self client]];
-}
-
-- (void)acceptCandidate:(NSString *)cand client:(id)sender {
-    if (!cand || [cand length] == 0) return;
-    if (!sender) sender = [self client];
-
-    [sender insertText:cand replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-
-    const char *candUtf8 = [cand UTF8String];
-    if (candUtf8) {
-        [self ensureLearned];
-        gtv_words_learn(learnedWords, candUtf8);
-        gchar *wp = gtv_learned_path("learned-words.txt");
-        gtv_words_save(learnedWords, wp);
-        g_free(wp);
-
-        if (candidateWasBad && candidateTyped && [candidateTyped length] > 0) {
-            gtv_fixes_learn(learnedFixes, [candidateTyped UTF8String], candUtf8);
-            gchar *fp = gtv_learned_path("learned-corrections.txt");
-            gtv_fixes_save(learnedFixes, fp);
-            g_free(fp);
-        }
-    }
-
+// Only replace the active word when the client confirms both text and caret.
+- (void)resetWord {
     gtv_engine_reset(engine);
-    composing = NO;
-    if (candidates && [candidates isVisible]) {
-        [candidates hide];
-    }
-    [currentCandidates removeAllObjects];
+    endOfWord = NSNotFound;
+    memset(&token,0,sizeof token);
 }
 
-/* Apple IMK Standard: Renders marked text as NSAttributedString with NSUnderlineStyleNone.
- * This adheres 100% to Apple's Cocoa Text Input specification while cleanly eliminating
- * the intrusive underline across all apps (Terminals, TextEdit, Browsers). */
-- (void)showBuffer:(id)sender
-{
-    gchar *buf = gtv_engine_buffer(engine);
-    if (!buf || !*buf) {
-        g_free(buf);
-        [self clearComposition:sender];
-        return;
-    }
-    NSString *ns = [self utf8String:buf];
-    if (!ns) {
-        g_free(buf);
-        [self clearComposition:sender];
-        return;
-    }
-    composing = YES;
-
-    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithInt:NSUnderlineStyleNone], NSUnderlineStyleAttributeName,
-        nil];
-    NSAttributedString *attrStr = [[[NSAttributedString alloc] initWithString:ns attributes:attrs] autorelease];
-    [sender setMarkedText:attrStr
-           selectionRange:NSMakeRange([ns length], 0)
-         replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-
-    [self updateCandidatesForBuffer:buf client:sender];
-    g_free(buf);
-}
-
-- (void)commitBuffer:(id)sender
-{
-    gchar *buf = gtv_engine_buffer(engine);
-    if (buf && *buf) {
-        NSString *ns = [self utf8String:buf];
-        if (ns) {
-            [sender insertText:ns replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-        }
-    }
-    g_free(buf);
-    gtv_engine_reset(engine);
-    composing = NO;
-    if (candidates && [candidates isVisible]) {
-        [candidates hide];
-    }
-    [currentCandidates removeAllObjects];
-}
-
-- (void)clearComposition:(id)sender
-{
-    gtv_engine_reset(engine);
-    composing = NO;
-    if (candidates && [candidates isVisible]) {
-        [candidates hide];
-    }
-    [currentCandidates removeAllObjects];
-    [sender setMarkedText:@""
-           selectionRange:NSMakeRange(0, 0)
-         replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-}
-
-/* Apple IMK Standard: Only reconcile if the client actively reports a valid
- * markedRange location whose length was cleared externally. If mr.location is
- * NSNotFound (e.g. client does not report markedRange or user unchecked marked text
- * in terminal profile), do NOT destroy the composition buffer! */
-- (void)reconcileMarkedText:(id)sender
-{
-    if (!composing) return;
+// Recover only a bounded local syllable on a modifier after caret movement.
+// Never use surrounding text to replace a selection or cross a word boundary.
+- (NSString *)resumeWord:(id<IMKTextInput>)client at:(NSUInteger)pos key:(gunichar)key {
+    if (pos==NSNotFound || !pos || key>127 ||
+        !strchr(engine->mode==GTV_TELEX?"aAeEoOdDsSfFrRxXjJwWzZ":"0123456789",key)) return @"";
     @try {
-        NSRange mr = [sender markedRange];
-        if (mr.location != NSNotFound && mr.length == 0) {
-            gtv_engine_reset(engine);
-            composing = NO;
-            if (candidates && [candidates isVisible]) {
-                [candidates hide];
-            }
-            [currentCandidates removeAllObjects];
+        NSUInteger n=MIN(pos,16);
+        NSString *left=[[client attributedSubstringFromRange:NSMakeRange(pos-n,n)] string];
+        if (left.length!=n) return @"";
+        NSUInteger i=n;
+        while(i && [[NSCharacterSet letterCharacterSet] characterIsMember:[left characterAtIndex:i-1]]) i--;
+        if (i==n || (!i && pos>n) || n-i>12) return @"";
+        NSString *word=[left substringFromIndex:i];
+        for (NSUInteger j=0;j<word.length;j++) {
+            gunichar c=[word characterAtIndex:j];
+            if (g_unichar_get_script(c)!=G_UNICODE_SCRIPT_LATIN) { [self resetWord]; return @""; }
+            g_array_append_val(engine->buffer,c);
         }
-    } @catch (NSException *e) {
-        (void)e;
-    }
+        return word;
+    } @catch (NSException *e) { [self resetWord]; return @""; }
 }
 
-- (BOOL)inputText:(id)string client:(id)sender
-{
-    if ([string isKindOfClass:[NSAttributedString class]]) {
-        string = [string string];
-    }
-    if (![string isKindOfClass:[NSString class]] || [(NSString *)string length] == 0) {
-        return NO;
-    }
-    NSString *text = (NSString *)string;
-
-    /* Handle single character keystrokes */
-    if ([text length] == 1) {
-        unichar c = [text characterAtIndex:0];
-        if (c < 0x20 || (c >= 0xD800 && c <= 0xDFFF)) {
-            return NO;
+- (BOOL)processKey:(gunichar)key client:(id<IMKTextInput>)client {
+    NSRange sel = [client selectedRange];
+    gchar *prior = gtv_engine_buffer(engine);
+    NSString *old = [NSString stringWithUTF8String:prior];
+    g_free(prior);
+    if (old.length) {
+        BOOL valid = sel.location != NSNotFound && !sel.length &&
+                     sel.location == endOfWord && sel.location >= old.length;
+        if (valid) {
+            NSRange word = NSMakeRange(sel.location-old.length,old.length);
+            @try {
+                NSString *actual = [[client attributedSubstringFromRange:word] string];
+                valid = [actual isEqualToString:old];
+            } @catch (NSException *exception) { valid = NO; }
         }
-
-        // Candidate selection via 1..5 keys if candidate list is visible
-        if (candidates && [candidates isVisible] && [currentCandidates count] > 0) {
-            if (c >= '1' && c <= '5') {
-                NSUInteger idx = (NSUInteger)(c - '1');
-                if (idx < [currentCandidates count]) {
-                    NSString *chosen = [currentCandidates objectAtIndex:idx];
-                    [self acceptCandidate:chosen client:sender];
+        if (!valid) { [self resetWord]; old = @""; }
+    }
+    if (!old.length && !sel.length && sel.location!=NSNotFound) {
+        old=[self resumeWord:client at:sel.location key:key];
+        // Custom mid-word gesture g|o + o. Ordinary 'goo' at the end stays 'gô'.
+        if (engine->mode==GTV_TELEX && (key=='o' || key=='O') &&
+            [old.lowercaseString isEqualToString:@"g"]) {
+            @try {
+                NSString *right=[[client attributedSubstringFromRange:NSMakeRange(sel.location,1)] string];
+                if ([right.lowercaseString isEqualToString:@"o"]) {
+                    [client insertText:[right isEqual:@"O"]?@"Õ":@"õ" replacementRange:NSMakeRange(sel.location,1)];
+                    [self resetWord];
                     return YES;
                 }
+            } @catch (NSException *e) { /* End of document. */ }
+        }
+    }
+    if ((key == '\b' || key == '\t') && !old.length) return NO;
+    if (engine->mode==GTV_TELEX) {
+        if (!old.length) memset(&token,0,sizeof token);
+        if (key==' ' && old.length && !token.disabled && token.count) {
+            NSString *typed=[NSString stringWithUTF8String:token.letters];
+            if (shouldRestore(old,typed)) {
+                NSRange range=NSMakeRange(sel.location-old.length,old.length);
+                [self resetWord];
+                [client insertText:[typed stringByAppendingString:@" "] replacementRange:range];
+                return YES;
             }
         }
+        // Do not reconstruct keys for pre-existing text or after editing.
+        if ((old.length && !token.count) || key>127 || !g_ascii_isalpha(key) ||
+            token.count>=sizeof(token.letters)-1) token.disabled=YES;
+        if (!token.disabled) token.letters[token.count++]=(char)key;
     }
-
-    /* Multi-char input (paste, emoji picker): flush any composition and pass through */
-    if ([text length] != 1) {
-        if (composing) {
-            [self commitBuffer:sender];
-        }
+    gchar *commit = gtv_engine_process(engine,key,NULL);
+    if (key == '\t' && !commit) { [self resetWord]; return NO; }
+    BOOL done = commit != NULL;
+    gchar *raw = commit ?: gtv_engine_buffer(engine);
+    NSString *next = [NSString stringWithUTF8String:raw];
+    g_free(raw);
+    if (!next) { [self resetWord]; return NO; }
+    if (key == '\b') {
+        // Let the host perform its normal deletion.
+        endOfWord = sel.location - 1;
         return NO;
     }
-
-    [self reconcileMarkedText:sender];
-
-    const char *utf8 = [text UTF8String];
-    if (!utf8 || !*utf8) return NO;
-    gunichar ch = g_utf8_get_char_validated(utf8, -1);
-    if (ch == (gunichar)-1 || ch == (gunichar)-2 || ch < 0x20) {
-        return NO;
-    }
-
-    /* 100% Apple IMK Standard: Processes input through the engine and uses
-     * insertText: on syllable/word boundaries or setMarkedText: during composition. */
-    guint backspaces = 0;
-    gchar *commit = gtv_engine_process(engine, ch, &backspaces);
-    (void)backspaces; /* IMK edits via ranges; no artificial Backspace injection needed. */
-
-    if (commit) {
-        NSString *ns = [self utf8String:commit];
-        g_free(commit);
-        if (ns) {
-            [sender insertText:ns replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-        }
-        gtv_engine_reset(engine);
-        composing = NO;
-        if (candidates && [candidates isVisible]) {
-            [candidates hide];
-        }
-        [currentCandidates removeAllObjects];
-        return YES;
-    }
-
-    [self showBuffer:sender];
+    if (done && key != '\t') { [self resetWord]; return NO; }
+    NSUInteger common = 0;
+    while (common < old.length && common < next.length &&
+           [old characterAtIndex:common] == [next characterAtIndex:common]) common++;
+    NSUInteger remove = old.length - common;
+    NSRange range = remove ? NSMakeRange(sel.location-remove,remove) : NSMakeRange(NSNotFound,0);
+    endOfWord = sel.location == NSNotFound ? NSNotFound : sel.location-old.length+next.length;
+    [client insertText:[next substringFromIndex:common] replacementRange:range];
+    if (done) [self resetWord];
     return YES;
 }
 
-- (BOOL)didCommandBySelector:(SEL)aSelector client:(id)sender
-{
-    NSString *sel = NSStringFromSelector(aSelector);
-
-    /* Escape cancels the composition and candidate window */
-    if ([sel isEqualToString:@"cancelOperation:"]) {
-        if (candidates && [candidates isVisible]) {
-            [candidates hide];
-            [currentCandidates removeAllObjects];
-        }
-        if (composing) {
-            [self clearComposition:sender];
-            return YES;
-        }
-        return NO;
+- (BOOL)inputText:(id)string client:(id)sender {
+    if ([string isKindOfClass:[NSAttributedString class]]) string = [string string];
+    if (![string isKindOfClass:[NSString class]] || [string length] != 1) {
+        [self resetWord]; return NO;
     }
-
-    /* Backward delete edits the composition */
-    if ([sel isEqualToString:@"deleteBackward:"] ||
-        [sel isEqualToString:@"deleteWordBackward:"] ||
-        [sel isEqualToString:@"deleteToBeginningOfLine:"]) {
-        if (!composing) return NO;
-        guint backspaces = 0;
-        gtv_engine_process(engine, '\b', &backspaces);
-        [self showBuffer:sender];
-        return YES;
-    }
-
-    /* Tab key: expands candidate #1 or macro/emoji */
-    if ([sel isEqualToString:@"insertTab:"]) {
-        if (candidates && [candidates isVisible] && [currentCandidates count] > 0) {
-            NSString *chosen = [currentCandidates objectAtIndex:0];
-            [self acceptCandidate:chosen client:sender];
-            return YES;
-        }
-        if (!composing) return NO;
-        guint backspaces = 0;
-        gchar *macro = gtv_engine_process(engine, '\t', &backspaces);
-        if (macro) {
-            NSString *ns = [self utf8String:macro];
-            g_free(macro);
-            if (ns) {
-                [sender insertText:ns replacementRange:NSMakeRange(NSNotFound, NSNotFound)];
-            }
-            gtv_engine_reset(engine);
-            composing = NO;
-            return YES;
-        }
-        [self commitBuffer:sender];
-        return NO;
-    }
-
-    /* Navigation and editing commands: commit composition first, then let through */
-    if ([sel hasPrefix:@"insert"] || [sel hasPrefix:@"delete"] ||
-        [sel hasPrefix:@"move"] || [sel hasPrefix:@"transpose"] ||
-        [sel hasPrefix:@"indent"] || [sel hasPrefix:@"change"]) {
-        if (candidates && [candidates isVisible]) {
-            [candidates hide];
-            [currentCandidates removeAllObjects];
-        }
-        if (composing) {
-            [self commitBuffer:sender];
-        }
-    }
-    return NO;
+    unichar key = [string characterAtIndex:0];
+    if (key < 32 || key == 127) { [self resetWord]; return NO; }
+    return [self processKey:key client:sender];
 }
 
+- (BOOL)didCommandBySelector:(SEL)action client:(id)sender {
+    if (action == @selector(insertSpace:)) return [self processKey:' ' client:sender];
+    if (action == @selector(deleteBackward:)) return [self processKey:'\b' client:sender];
+    if (action == @selector(insertTab:)) return [self processKey:'\t' client:sender];
+    [self resetWord];
+    return NO;
+}
 /* -------------------------------------------------------------------------
  * macOS Input Method Status Menu (top right menu bar)
  * ------------------------------------------------------------------------- */
@@ -587,8 +235,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     NSMenuItem *dataItem = [m addItemWithTitle:@"Gõ tắt & Emoji..." action:@selector(openDataWindowAction:) keyEquivalent:@""];
     [dataItem setTarget:self];
 
-    NSMenuItem *updateItem = [m addItemWithTitle:@"Kiểm tra cập nhật..." action:@selector(checkUpdatesAction:) keyEquivalent:@""];
-    [updateItem setTarget:self];
 
     return m;
 }
@@ -654,19 +300,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     gtv_config_clear(&cfg);
 }
 
-- (void)toggleSuggestAction:(id)sender {
-    (void)sender;
-    gchar *dir = gtv_user_path(g_get_user_config_dir(), NULL);
-    GtvConfig cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    gtv_config_load(&cfg, dir);
-    g_free(dir);
-    cfg.suggest_enabled = !suggestEnabled;
-    suggestEnabled = cfg.suggest_enabled;
-    [self saveAndBroadcastConfig:&cfg];
-    gtv_config_clear(&cfg);
-}
-
 - (void)openDataWindowAction:(id)sender {
     (void)sender;
     GoTVShowDataWindow();
@@ -675,21 +308,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
 - (void)openSettingsAction:(id)sender {
     (void)sender;
     GoTVShowSettings();
-}
-
-- (void)checkUpdatesAction:(id)sender {
-    (void)sender;
-    GoTVCheckForUpdates(YES);
-}
-
-- (void)openHomepageAction:(id)sender {
-    (void)sender;
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://isthaison.github.io/gotv/"]];
-}
-
-- (void)openIssuesAction:(id)sender {
-    (void)sender;
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/isthaison/gotv/issues"]];
 }
 
 @end

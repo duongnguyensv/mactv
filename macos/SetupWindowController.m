@@ -3,7 +3,6 @@
 #include "engine.h"
 #include "internal.h"
 
-extern void GoTVCheckForUpdates(BOOL manual);
 
 #ifndef NSOnState
 #define NSOnState 1
@@ -577,10 +576,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     NSTextField *gModeTitle;
     NSSwitch *telexSwitch;
     NSSwitch *vniSwitch;
-    NSTextField *gDictTitle;
-    NSTextField *gDictSub;
-    NSSwitch *suggestGenSwitch;
-    NSButton *gBtnDictUpdate;
     NSTextField *gMacroTitle;
     NSTextField *gMacroSub;
     NSButton *gBtnMacro;
@@ -602,7 +597,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     NSButton *spellCheck;
 
     /* Dictionaries tab */
-    NSButton *suggestCheck;
     NSTextField *lDict;
     NSButton *viDictCheck;
     NSButton *enDictCheck;
@@ -615,7 +609,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     NSTextField *lUtil;
     NSButton *btnData;
     NSButton *btnFolder;
-    NSButton *btnUpdate;
     NSTextField *verLabel;
     NSInteger activeTab;
 }
@@ -626,12 +619,10 @@ extern void GoTVCheckForUpdates(BOOL manual);
 - (IBAction)navClicked:(id)sender;
 - (IBAction)telexSwitchChanged:(id)sender;
 - (IBAction)vniSwitchChanged:(id)sender;
-- (IBAction)suggestGenChanged:(id)sender;
 - (IBAction)settingChanged:(id)sender;
 - (IBAction)openDataWindow:(id)sender;
 - (IBAction)openAppDictsWindow:(id)sender;
 - (IBAction)openConfigFolder:(id)sender;
-- (IBAction)checkUpdates:(id)sender;
 @end
 
 @implementation GtvPreferencesWindow
@@ -733,9 +724,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     [pageTitle setStringValue:[NSString stringWithUTF8String:gtv_i18n(hdrVi[activeTab], hdrEn[activeTab])]];
 
     [gModeTitle setStringValue:[NSString stringWithUTF8String:gtv_i18n("Kiểu gõ", "Input method")]];
-    [gDictTitle setStringValue:[NSString stringWithUTF8String:gtv_i18n("Từ điển offline", "Offline dictionary")]];
-    [gDictSub setStringValue:[NSString stringWithUTF8String:gtv_i18n("Gợi ý từ thông minh 100% offline", "100% offline smart word suggestions")]];
-    [gBtnDictUpdate setTitle:[NSString stringWithUTF8String:gtv_i18n("Tải xuống/Cập nhật", "Download/Update")]];
     [gMacroTitle setStringValue:[NSString stringWithUTF8String:gtv_i18n("Phím tắt macro", "Macro shortcuts")]];
     [gMacroSub setStringValue:[NSString stringWithUTF8String:gtv_i18n("Bấm Tab để bung từ gõ tắt", "Press Tab to expand shortcuts")]];
     [gBtnMacro setTitle:[NSString stringWithUTF8String:gtv_i18n("Cấu hình", "Configure")]];
@@ -748,7 +736,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     [lTone setStringValue:[NSString stringWithUTF8String:gtv_i18n("Quy tắc dấu & Chính tả (Apple IMK):", "Tone rules & Spell check (Apple IMK):")]];
     [modernCheck setTitle:[NSString stringWithUTF8String:gtv_i18n("Bỏ dấu kiểu mới (hòa, thúy thay vì hoà, thuý)", "Modern tone placement (hòa, thúy instead of hoà, thuý)")]];
     [spellCheck setTitle:[NSString stringWithUTF8String:gtv_i18n("Kiểm tra chính tả tiếng Việt khi gõ", "Check Vietnamese spelling while typing")]];
-    [suggestCheck setTitle:[NSString stringWithUTF8String:gtv_i18n("Hiển thị gợi ý từ điển & sửa lỗi chính tả", "Show candidate suggestions & spell fix")]];
     [lDict setStringValue:[NSString stringWithUTF8String:gtv_i18n("Gói từ điển gợi ý từ & sửa lỗi:", "Dictionary packages:")]];
     [viDictCheck setTitle:[NSString stringWithUTF8String:gtv_i18n("Tiếng Việt (vi)", "Vietnamese (vi)")]];
     [enDictCheck setTitle:[NSString stringWithUTF8String:gtv_i18n("Tiếng Anh (en)", "English (en)")]];
@@ -759,7 +746,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     [lUtil setStringValue:[NSString stringWithUTF8String:gtv_i18n("Bảng gõ tắt (Macro) & Emoji", "Macro & Emoji Tables")]];
     [btnData setTitle:[NSString stringWithUTF8String:gtv_i18n("Cấu hình...", "Configure...")]];
     [btnFolder setTitle:[NSString stringWithUTF8String:gtv_i18n("Mở thư mục cấu hình", "Open config folder")]];
-    [btnUpdate setTitle:[NSString stringWithUTF8String:gtv_i18n("Kiểm tra cập nhật...", "Check for updates...")]];
     [verLabel setStringValue:[NSString stringWithUTF8String:gtv_i18n("GoTV · Thuần Cocoa/C · Mã nguồn mở MIT", "GoTV · Native Cocoa/C · MIT Open Source")]];
 }
 
@@ -854,19 +840,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
 
         NSBox *cDict = [self makeCardWithFrame:NSMakeRect(8, 258, 490, 64)];
         [v0 addSubview:cDict];
-        gDictTitle = [self makeLabel:NSMakeRect(24, 294, 240, 20) size:13 bold:YES secondary:NO];
-        [v0 addSubview:gDictTitle];
-        gDictSub = [self makeLabel:NSMakeRect(24, 272, 240, 18) size:11 bold:NO secondary:YES];
-        [v0 addSubview:gDictSub];
-        suggestGenSwitch = [[[NSSwitch alloc] initWithFrame:NSMakeRect(286, 278, 38, 24)] autorelease];
-        [suggestGenSwitch setTarget:self];
-        [suggestGenSwitch setAction:@selector(suggestGenChanged:)];
-        [v0 addSubview:suggestGenSwitch];
-        gBtnDictUpdate = [[[NSButton alloc] initWithFrame:NSMakeRect(336, 274, 148, 30)] autorelease];
-        [gBtnDictUpdate setBezelStyle:NSRoundedBezelStyle];
-        [gBtnDictUpdate setTarget:self];
-        [gBtnDictUpdate setAction:@selector(checkUpdates:)];
-        [v0 addSubview:gBtnDictUpdate];
 
         NSBox *cMac = [self makeCardWithFrame:NSMakeRect(8, 190, 490, 58)];
         [v0 addSubview:cMac];
@@ -944,11 +917,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
         NSView *v2 = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 510, 404)] autorelease];
         [ti2 setView:v2];
         [v2 addSubview:[self makeCardWithFrame:NSMakeRect(8, 174, 490, 214)]];
-        suggestCheck = [[[NSButton alloc] initWithFrame:NSMakeRect(24, 352, 450, 22)] autorelease];
-        [suggestCheck setButtonType:NSSwitchButton];
-        [suggestCheck setTarget:self];
-        [suggestCheck setAction:@selector(settingChanged:)];
-        [v2 addSubview:suggestCheck];
         lDict = [self makeLabel:NSMakeRect(24, 318, 300, 22) size:13 bold:YES secondary:NO];
         [v2 addSubview:lDict];
         viDictCheck = [[[NSButton alloc] initWithFrame:NSMakeRect(28, 286, 140, 22)] autorelease];
@@ -1005,7 +973,7 @@ extern void GoTVCheckForUpdates(BOOL manual);
         verLabel = [self makeLabel:NSMakeRect(24, 348, 440, 22) size:13 bold:YES secondary:NO];
         [v4 addSubview:verLabel];
         NSTextField *repoL = [self makeLabel:NSMakeRect(24, 322, 440, 18) size:11 bold:NO secondary:YES];
-        [repoL setStringValue:@"https://github.com/isthaison/gotv"];
+        [repoL setStringValue:@"GoTV Offline"];
         [v4 addSubview:repoL];
         [v4 addSubview:[self makeCardWithFrame:NSMakeRect(8, 228, 490, 68)]];
         btnFolder = [[[NSButton alloc] initWithFrame:NSMakeRect(24, 247, 210, 30)] autorelease];
@@ -1013,11 +981,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
         [btnFolder setTarget:self];
         [btnFolder setAction:@selector(openConfigFolder:)];
         [v4 addSubview:btnFolder];
-        btnUpdate = [[[NSButton alloc] initWithFrame:NSMakeRect(274, 247, 210, 30)] autorelease];
-        [btnUpdate setBezelStyle:NSRoundedBezelStyle];
-        [btnUpdate setTarget:self];
-        [btnUpdate setAction:@selector(checkUpdates:)];
-        [v4 addSubview:btnUpdate];
         [tabView addTabViewItem:ti4];
 
         [self selectTab:0];
@@ -1112,11 +1075,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     [self settingChanged:nil];
 }
 
-- (IBAction)suggestGenChanged:(id)sender {
-    (void)sender;
-    [suggestCheck setState:[suggestGenSwitch state]];
-    [self settingChanged:nil];
-}
 
 - (void)loadFromConfig {
     gchar *dir = gtv_user_path(g_get_user_config_dir(), NULL);
@@ -1137,8 +1095,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     [vniSwitch setState:(config.mode == GTV_VNI ? NSOnState : NSOffState)];
     [modernCheck setState:(config.modern ? NSOnState : NSOffState)];
     [spellCheck setState:(config.spellcheck ? NSOnState : NSOffState)];
-    [suggestCheck setState:(config.suggest_enabled ? NSOnState : NSOffState)];
-    [suggestGenSwitch setState:(config.suggest_enabled ? NSOnState : NSOffState)];
 
     const gchar *langs = config.dicts[0] ? config.dicts : gtv_dict_get_langs();
     [viDictCheck setState:(gtv_dict_lang_enabled(langs, "vi") ? NSOnState : NSOffState)];
@@ -1169,8 +1125,7 @@ extern void GoTVCheckForUpdates(BOOL manual);
     [vniSwitch setState:(config.mode == GTV_VNI ? NSOnState : NSOffState)];
     config.modern = ([modernCheck state] == NSOnState);
     config.spellcheck = ([spellCheck state] == NSOnState);
-    config.suggest_enabled = ([suggestCheck state] == NSOnState);
-    [suggestGenSwitch setState:(config.suggest_enabled ? NSOnState : NSOffState)];
+    config.suggest_enabled = FALSE;
 
     // Build dicts string
     gchar *langs = g_strdup(config.dicts[0] ? config.dicts : gtv_dict_get_langs());
@@ -1215,10 +1170,6 @@ extern void GoTVCheckForUpdates(BOOL manual);
     }
 }
 
-- (IBAction)checkUpdates:(id)sender {
-    (void)sender;
-    GoTVCheckForUpdates(YES);
-}
 
 @end
 
