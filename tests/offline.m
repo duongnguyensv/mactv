@@ -37,6 +37,27 @@
    NSLog(@"after Space: %@",view.string);
    if(![view.string isEqual:pair[1]]) exit(3);
  }
+ for (NSArray *pair in @[
+     @[@"(neesu", @"(nếu"], @[@"(neesu)", @"(nếu)"],
+     @[@":neesu", @":nếu"], @[@";neesu", @";nếu"], @[@"<neesu", @"<nếu"],
+     @[@"«neesu", @"«nếu"], @[@"!neesu", @"!nếu"], @[@"@neesu", @"@nếu"],
+     @[@"(perfect ", @"(perfect "], @[@"(gif ", @"(gì "],
+     @[@"(y)\t", @"👍"], @[@":heart:\t", @"❤️"]
+ ]) {
+   [self resetWord];
+   [view setString:@""];
+   NSString *input = pair[0];
+   for (NSUInteger i = 0; i < input.length; i++) {
+     NSString *key = [input substringWithRange:NSMakeRange(i, 1)];
+     BOOL handled = [key isEqual:@"\t"] ?
+       [self didCommandBySelector:@selector(insertTab:) client:view] : [self inputText:key client:view];
+     if (!handled) [view insertText:key replacementRange:NSMakeRange(NSNotFound, 0)];
+   }
+   if (![view.string isEqual:pair[1]]) {
+     NSLog(@"Expected %@, got %@ for %@", pair[1], view.string, input);
+     exit(4);
+   }
+ }
  for(NSString *line in @[@"go ",@"mình go ",@"Go "]) {
    [self resetWord]; [view setString:line];[view setSelectedRange:NSMakeRange(line.length-2,0)];
    [self inputText:@"o" client:view];

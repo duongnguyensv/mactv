@@ -1,5 +1,10 @@
 # Changelog
 
+## macTV 0.9.43
+
+- Sửa lỗi gõ dấu tiếng Việt ngay sau dấu mở ngoặc và các ký tự như `:`, `;` và `<`.
+- Giữ gõ tắt emoji bằng Tab và khôi phục từ tiếng Anh sau dấu câu.
+
 ## [0.9.33] - 2026-11-28
 
 ### Changed

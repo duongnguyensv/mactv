@@ -155,18 +155,22 @@
     }
     if ((key == '\b' || key == '\t') && !old.length) return NO;
     if (engine->mode==GTV_TELEX) {
-        if (!old.length) memset(&token,0,sizeof token);
-        if (key==' ' && old.length && !token.disabled && token.count) {
+        NSCharacterSet *letters = [NSCharacterSet letterCharacterSet];
+        NSUInteger prefix = 0;
+        while (prefix < old.length && ![letters characterIsMember:[old characterAtIndex:prefix]]) prefix++;
+        NSString *word = [old substringFromIndex:prefix];
+        if (!word.length) memset(&token,0,sizeof token);
+        if (key==' ' && word.length && !token.disabled && token.count) {
             NSString *typed=[NSString stringWithUTF8String:token.letters];
-            if (shouldRestore(old,typed)) {
-                NSRange range=NSMakeRange(sel.location-old.length,old.length);
+            if (shouldRestore(word,typed)) {
+                NSRange range=NSMakeRange(sel.location-word.length,word.length);
                 [self resetWord];
                 [client insertText:[typed stringByAppendingString:@" "] replacementRange:range];
                 return YES;
             }
         }
         // Do not reconstruct keys for pre-existing text or after editing.
-        if ((old.length && !token.count) || key>127 || !g_ascii_isalpha(key) ||
+        if ((word.length && !token.count) || key>127 || !g_ascii_isalpha(key) ||
             token.count>=sizeof(token.letters)-1) token.disabled=YES;
         if (!token.disabled) token.letters[token.count++]=(char)key;
     }

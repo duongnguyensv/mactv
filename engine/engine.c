@@ -40,6 +40,41 @@ void gtv_engine_reset(GtvEngine *engine) { g_array_set_size(engine->buffer, 0); 
 gchar *gtv_engine_buffer(const GtvEngine *engine) {
     return engine->buffer->len ? g_ucs4_to_utf8((gunichar *)engine->buffer->data, engine->buffer->len, NULL, NULL, NULL) : g_strdup("");
 }
+static gboolean emoji_lead(gunichar key) {
+    return key == ':' || key == ';' || key == '<' || key == '(';
+}
+
+/* Keep the prefix in the output buffer for Tab expansion, but keep it out
+ * of Vietnamese syllable checks once the text is no longer an emoji code. */
+static void compose_after_emoji_lead(GArray *buf, gunichar key, GtvMode mode,
+                                    gboolean modern, const gchar *before) {
+    if (!buf->len || !emoji_lead(g_array_index(buf, gunichar, 0))) {
+        gtv_compose(buf, key, mode, modern);
+        return;
+    }
+
+    GString *literal = g_string_new(before);
+    g_string_append_unichar(literal, key);
+    gboolean emoji_prefix = has_emoji_prefix(literal->str);
+    g_string_free(literal, TRUE);
+    if (emoji_prefix) {
+        g_array_append_val(buf, key);
+        return;
+    }
+
+    guint prefix = 0;
+    while (prefix < buf->len && g_unichar_ispunct(g_array_index(buf, gunichar, prefix)))
+        prefix++;
+    if (!prefix) prefix = 1; /* '<' is a symbol, not Unicode punctuation. */
+    GArray *syllable = g_array_sized_new(FALSE, FALSE, sizeof(gunichar), buf->len - prefix + 1);
+    if (prefix < buf->len)
+        g_array_append_vals(syllable, &g_array_index(buf, gunichar, prefix), buf->len - prefix);
+    gtv_compose(syllable, key, mode, modern);
+    g_array_set_size(buf, prefix);
+    g_array_append_vals(buf, syllable->data, syllable->len);
+    g_array_unref(syllable);
+}
+
 gchar *gtv_engine_process(GtvEngine *engine, gunichar key, guint *backspaces) {
     if (backspaces) *backspaces = 0;
     GArray *buf = engine->buffer;
@@ -70,7 +105,7 @@ gchar *gtv_engine_process(GtvEngine *engine, gunichar key, guint *backspaces) {
     }
     gboolean shortcut_key = engine->mode == GTV_TELEX && (key == '[' || key == ']' || key == '{' || key == '}');
     gboolean is_emoji_seq = FALSE;
-    if (buf->len == 0 && (key == ':' || key == ';' || key == '<' || key == '(')) {
+    if (buf->len == 0 && emoji_lead(key)) {
         is_emoji_seq = TRUE;
     } else if (buf->len > 0 && g_array_index(buf, gunichar, 0) == ':' && key == ':') {
         is_emoji_seq = TRUE;
@@ -102,7 +137,7 @@ gchar *gtv_engine_process(GtvEngine *engine, gunichar key, guint *backspaces) {
     }
     guint old_len = buf->len;
     gchar *before = gtv_engine_buffer(engine);
-    gtv_compose(buf, key, engine->mode, engine->modern);
+    compose_after_emoji_lead(buf, key, engine->mode, engine->modern, before);
     if (backspaces) {
         gchar *after = gtv_engine_buffer(engine);
         GString *literal = g_string_new(before);

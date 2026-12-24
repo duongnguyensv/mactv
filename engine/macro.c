@@ -114,6 +114,18 @@ gchar* expand_emoji(const char *word){
     return v ? g_strdup((const gchar *)v) : NULL;
 }
 
+gboolean has_emoji_prefix(const char *word) {
+    tables_load();
+    gchar *lower = g_utf8_strdown(word, -1);
+    gboolean found = FALSE;
+    for (guint i = 0; i < emoji_entries->len && !found; i++) {
+        const TableEntry *entry = emoji_entries->pdata[i];
+        found = g_str_has_prefix(entry->fold, lower);
+    }
+    g_free(lower);
+    return found;
+}
+
 /* Trả về chuỗi mới (caller g_free) — đã expand macro/emoji, hoặc bản sao nguyên văn */
 gchar* expand_word(const char *word){
     if(!word) return g_strdup("");
